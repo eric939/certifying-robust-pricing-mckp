@@ -132,4 +132,96 @@ DNC is not run at a looser tolerance. Every comparison with GRB-DEF is therefore
 
 ## Amendments
 
-None.
+The text above is the frozen version: SHA-256 885910b3…4505, commit 18f537c. Amendments follow, in date order.
+
+1. **15 December 2026, 16:35 CET.** Made before any v9 run and before any v8 result was read.
+   - **Correction of a statement.** The design is unchanged.
+     - "Instances" says that panel code 9 had not been used before. It had: protocol eight's pilot generated its instances with `generate_base(20261216, 9, …)` (`study/run_campaign_v8.py`, `PILOT_SALT`).
+     - The generator seeds with (salt, panel code, family, n, m, replicate), so salt 20261218 gives instances different from the pilot's.
+     - The resource-check salt 20261219 and the test salt 20261220 have not been used before. This was checked by searching `study/*.py` and the protocol files.
+   - **Implementation details the text does not fix**, recorded here (`study/protocol_v9.py`, `study/gurobi_v9.py`, `study/run_task_v9.py`, `study/run_campaign_v9.py`, `java/BridgeV9.java`, `java/build_v9.sh`):
+     - **Gate.** It is applied before each task, not before each pair, because the methods of one pair have different gates. Tasks run one at a time, so the campaign has no other pair in progress, and the one-minute load includes the decay of the previous task's own load.
+     - **Resource check.**
+       - Peak resident memory is the `ru_maxrss` of the solver process: the JVM, including Gurobi's native memory.
+       - Memory pressure is sampled every 5 s during the check.
+       - If the check returns no peak memory (error or kill), n = 20000 is dropped.
+     - **Threads.**
+       - GRB-1 starts its JVM as protocol eight did: `-XX:ActiveProcessorCount=1` and `gurobi.env` "Threads 1".
+       - GRB-MT and GRB-DEF start the JVM without that flag and without the study environment's thread variables (`OMP_NUM_THREADS`, `NUMBA_NUM_THREADS`, `OPENBLAS_NUM_THREADS`).
+       - The thread count Gurobi reports in its log is recorded.
+     - **Parameters.** The parameters that differ from their defaults are written by Gurobi (`writeParams`) and recorded. For GRB-DEF only TimeLimit and the logging parameters (OutputFlag, LogToConsole, LogFile) may differ.
+     - **Progress.** The callback reads the MIP and MIPSOL callbacks only. Its rows are kept in memory during the solve and written after it.
+     - **Records.** Load and memory pressure are sampled every 5 s during every task and written to `samples/`, beside the task's own record. Non-finite numbers in records are stored as null, as in protocols one to eight.
+     - **Tests.** The implementation tests use four instances generated with salt 20261220 (`run_campaign_v9.py --test`).
+
+2. **15 December 2026, 22:00 CET.** Made before any v9 run and before any v8 result was read.
+   - **Reason.** The author asked that no run take more than about 8 to 10 hours. As frozen, the run stage's worst case was about 70 h (252 Gurobi tasks at 600 s), and a realistic run 20 h or more.
+   - **Seen since amendment 1:**
+     - v8's progress lines (task name and finish time, no values);
+     - v8's gate log `pauses.jsonl` (waits and load averages at gate release, no results).
+     - No v8 record or result was opened.
+     - The only v9 code run was a mock of the run stage, in which solver tasks were replaced by stubs (not evidence).
+   - **Grid.**
+     - n ∈ {200, 500, 1000, 2000, 5000, 10000}, m ∈ {8, 32}, replicate 0 only: 2 × 6 × 2 = **24 pairs**.
+     - Families, Γ, radius, salt 20261218 and panel code 9 are unchanged.
+     - The order rule is unchanged: increasing n·m, ties in the order of `SEED_V9` keys, now drawn over the 24 pairs.
+   - **Methods.**
+     - GRB-1 is removed. It is protocol eight's GRB-D, which v8 runs on all 390 pairs, including Panel L (n = 1000 to 5000).
+     - DNC, PIPE, GRB-MT and GRB-DEF are unchanged, as is the time limit of 600 s: 24 × 4 = **96 tasks**.
+   - **n = 20000 and the resource check are removed.** Salt 20261219 is not used.
+   - **Gate.**
+     - **Measure.** For every method, other work is now measured directly: the cores in use over a 10 s window, (100 − idle %) / 100 × 10 logical CPUs, from `iostat`. No task of the campaign runs while it is measured.
+       - Limits unchanged: 3.0 for DNC and PIPE, 1.0 for GRB-MT and GRB-DEF, and memory pressure normal.
+       - If `iostat` fails, the one-minute load average is used, and the record says so.
+     - **Why the measure changed.** After an all-cores task, the one-minute load average stays above 1.0 for 3 to 4 minutes. v8's gate log also shows other load of at most 1.1 at only about 10 % of its releases. So the frozen gate could have held a multi-threaded task for its full 6 h.
+     - **Wait.** The maximum wait is now 30 minutes for every method. A task started without calm is flagged in `pauses.jsonl` as before, now with the measured cores.
+   - **Sessions.**
+     - A run session starts no task after 9 h. Running the stage again resumes with the next task that has no record. Sessions are logged in `sessions.jsonl`.
+     - No task is rerun, so the number of sessions changes no result.
+   - **Expected time.**
+     - Worst case: 48 Gurobi tasks at about 11 minutes, plus 48 DNC and PIPE tasks, about 9 h.
+     - With the pilot's times (Gurobi 18 s at n = 1000, m = 8; no return within 720 s at n = 5000, m = 32), 4 to 6 h.
+   - **Analysis and predictions.**
+     - **Comparisons.** The three speed comparisons become two: DNC vs GRB-MT and DNC vs GRB-DEF.
+     - **Bands.** With 4 pairs per n, the categories of the predictions and of the main text are set per band of 8 pairs: n ≤ 500, n ∈ {1000, 2000} and n ≥ 5000.
+     - **Per n.** Per-n categories are reported in the Online Resource. The small-B rule applies, so a category with |B| < 2 of the 4 pairs is "not determined". The crossover is read from the per-n categories and is coarse.
+     - **Gap times.** t_G(10⁻⁶) is reported for GRB-MT only.
+     - **Predictions:**
+       - P1: n ≤ 500: DNC vs GRB-MT is in category C, D or E.
+       - P2: n ≥ 5000: DNC is in category A against GRB-MT.
+       - P3: unchanged.
+       - P4: n ≥ 1000: PIPE is in category A or B against GRB-MT and GRB-DEF, on time to the certified width.
+     - **Agreement with v8.** v9 has no single-thread Gurobi, so claims about it come from v8 only. At n ∈ {1000, 2000, 5000}, DNC's and PIPE's solved counts and times are compared with v8's descriptively.
+   - **What v9 cannot show** now also includes:
+     - one replicate per setting;
+     - n of at most 10000;
+     - m ∈ {8, 32} only;
+     - no single-thread Gurobi on v9's instances.
+   - **Code changed:**
+     - `study/protocol_v9.py`: grid, methods, gate constants, `SESSION_HOURS`;
+     - `study/run_campaign_v9.py`: gate measure, sessions, resource stage removed, a test of the gate measure;
+     - the usage text of `launch_v9.sh`.
+
+3. **15 December 2026, 22:30 CET.** Made before any v9 run and before any v8 result was read. Nothing has been seen since amendment 2.
+   - **Reason.** The author asked for a run of only a few hours. Amendment 2 left a worst case of about 9 h.
+   - **GRB-DEF is removed.**
+     - Gurobi's time to its default gap is read instead from GRB-MT's progress rows: t_MT(10⁻⁴), the first Runtime at which GRB-MT's proven relative gap is at most 10⁻⁴. The frozen text already reports this quantity.
+     - GRB-MT runs with MIPGap 10⁻⁶ and MIPGapAbs 0, and Gurobi run with MIPGap 10⁻⁴ may take a different path. So t_MT(10⁻⁴) is described as "the time Gurobi with all cores needs to prove a 10⁻⁴ gap", not as a run with default parameters.
+     - The objective that GRB-MT reports at that time is a binary64 value, not an exactly checked decision. It is compared with Z\* only to flag a false claim at 10⁻⁴.
+   - **Tasks.** 24 pairs × 3 methods (DNC, PIPE, GRB-MT) = **72 tasks**, 24 of them Gurobi's. Grid, order rule, time limit (600 s) and gate are as in amendment 2.
+   - **Sessions.** A run session starts no task after 5 h, instead of 9 h.
+   - **Expected time.**
+     - Worst case, if every Gurobi task runs to its limit: 24 × about 10.5 min + 48 DNC and PIPE tasks, about 4.5 h.
+     - With the pilot's times, if Gurobi reaches its limit from n = 2000: about 2.5 to 3 h.
+   - **Analysis and predictions.**
+     - **Comparisons.** The speed comparisons are DNC vs GRB-MT (solved at 10⁻⁶), and DNC vs t_MT(10⁻⁴) (Gurobi's default gap, 100 times looser than DNC's).
+     - **Bands and the small-B rule** are as in amendment 2.
+     - **Predictions:**
+       - P1 and P2: as in amendment 2.
+       - P3: n ≥ 5000: DNC is in category A or B against t_MT(10⁻⁴).
+       - P4: n ≥ 1000: PIPE is in category A or B against GRB-MT on time to the certified width, t_MT(max(w, 10⁻⁶)).
+   - **What v9 cannot show** now also includes Gurobi run with default parameters. Its default gap is measured, but its other defaults are not run.
+   - **Code changed.**
+     - `study/protocol_v9.py`: methods, `MULTI`, `SESSION_HOURS` = 5.
+     - `study/run_campaign_v9.py`: the tests check DNC and GRB-MT against the exhaustive optimum.
+     - the usage text of `launch_v9.sh` (5 h session cap).
